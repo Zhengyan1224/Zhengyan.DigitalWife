@@ -16,13 +16,19 @@ void displaceWater(inout vec3 position, inout vec3 normal) {
     position+=displacement; normal=normalize(vec3(-gradient.x,1,-gradient.y));
 }`;
 
+export const waterRippleCapacity = 48;
+
 export const waterFragmentUniforms = `
 uniform sampler2D u_waterNormalA; uniform sampler2D u_waterNormalB; uniform sampler2D u_waterSky;
 uniform bool u_waterHasNormals; uniform bool u_waterHasSky;
 uniform float u_waterTime; uniform float u_waterLerp; uniform float u_waterTiling;
 uniform vec3 u_waterDeepColor; uniform vec3 u_waterReflectionTint;
 uniform float u_waterSkyStrength; uniform bool u_waterMirror;
-uniform int u_rippleCount; uniform vec4 u_rippleCenters[48]; uniform vec2 u_rippleSizes[48];
+layout(std140) uniform WaterRipples {
+    vec4 u_rippleCenters[${waterRippleCapacity}];
+    vec4 u_rippleSizes[${waterRippleCapacity}];
+};
+uniform int u_rippleCount;
 uniform vec4 u_rippleParameters;
 vec4 shadeWater(vec3 surfaceNormal) {
     vec3 normal=surfaceNormal;
@@ -36,7 +42,7 @@ vec4 shadeWater(vec3 surfaceNormal) {
         normal=normalize(normal+(detail-vec3(0,1,0))*.68);
     }
     float ripple=0.0, highlight=0.0;
-    for(int i=0;i<48;i++) {
+    for(int i=0;i<${waterRippleCapacity};i++) {
         if(i>=u_rippleCount) break;
         float distanceToCenter=distance(v_worldPosition.xz,u_rippleCenters[i].xz);
         float age=u_rippleCenters[i].w;

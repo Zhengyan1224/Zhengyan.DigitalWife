@@ -421,16 +421,13 @@ public sealed unsafe class ParticleSystemComponent : DrawableGameComponent
         for (int i = 0; i < _particles.Length; i++)
         {
             ref readonly ParticleState particle = ref _particles[i];
-            if (particle.Age >= particle.Lifetime || particle.Lifetime <= 0.0f)
+            if (!particle.IsAlive)
             {
                 continue;
             }
 
-            float lifeT = Math.Clamp(particle.Age / particle.Lifetime, 0.0f, 1.0f);
-            float sizeScale = Lerp(_settings.StartSizeScale, _settings.EndSizeScale, lifeT);
-            float width = particle.Size * sizeScale * _settings.WidthScale;
-            float height = particle.Size * sizeScale * _settings.HeightScale;
-            float radius = MathF.Max(MathF.Abs(width), MathF.Abs(height)) * 0.5f;
+            float radius = particle.GetCollisionRadius(_settings.StartSizeScale, _settings.EndSizeScale,
+                _settings.WidthScale, _settings.HeightScale);
             if (radius <= 0.0001f)
             {
                 continue;
@@ -447,11 +444,7 @@ public sealed unsafe class ParticleSystemComponent : DrawableGameComponent
             return;
         }
 
-        ref ParticleState particle = ref _particles[index];
-        particle.Age = particle.Lifetime;
-        particle.Position = new Vector3(999999.0f, 999999.0f, 999999.0f);
-        particle.Velocity = Vector3.Zero;
-        particle.Size = 0.0f;
+        _particles[index].Kill();
     }
 
     public ParticleSystemSettings GetSettingsSnapshot()
@@ -581,17 +574,10 @@ public sealed unsafe class ParticleSystemComponent : DrawableGameComponent
 
         for (int i = 0; i < _particles.Length; i++)
         {
-            ref ParticleState particle = ref _particles[i];
-            particle.Age += deltaSeconds;
-            if (particle.Age >= particle.Lifetime)
+            if (!_particles[i].Advance(deltaSeconds, _settings.Acceleration))
             {
                 RespawnParticle(i, false);
-                continue;
             }
-
-            particle.Velocity += _settings.Acceleration * deltaSeconds;
-            particle.Position += particle.Velocity * deltaSeconds;
-            particle.Rotation += particle.RotationSpeed * deltaSeconds;
         }
     }
 
@@ -889,39 +875,10 @@ public sealed unsafe class ParticleSystemComponent : DrawableGameComponent
 
     private void RespawnParticle(int index, bool randomizeAge)
     {
-        ref ParticleState particle = ref _particles[index];
-        float lifetime = NextRange(_settings.MinLifetime, _settings.MaxLifetime);
-        float age = randomizeAge ? NextRange(0.0f, lifetime) : 0.0f;
-
-        particle.Lifetime = lifetime;
-        particle.Age = age;
-        particle.Size = NextRange(_settings.MinSize, _settings.MaxSize);
-        particle.Rotation = NextRange(-MathF.PI, MathF.PI);
-        particle.RotationSpeed = NextRange(_settings.MinRotationSpeedRadians, _settings.MaxRotationSpeedRadians);
-
-        Vector3 half = _settings.SpawnBoxHalfExtents;
-        Vector3 spawnOffset = new(
-            NextRange(-half.X, half.X),
-            NextRange(-half.Y, half.Y),
-            NextRange(-half.Z, half.Z));
-        particle.Position = Position + spawnOffset;
-
-        Vector3 jitter = new(
-            NextRange(-_settings.VelocityJitter.X, _settings.VelocityJitter.X),
-            NextRange(-_settings.VelocityJitter.Y, _settings.VelocityJitter.Y),
-            NextRange(-_settings.VelocityJitter.Z, _settings.VelocityJitter.Z));
-        particle.Velocity = _settings.BaseVelocity + jitter;
-
-        if (age > 0.0f)
-        {
-            particle.Position += (particle.Velocity * age) + (_settings.Acceleration * (0.5f * age * age));
-            particle.Velocity += _settings.Acceleration * age;
-        }
-    }
-
-    private float NextRange(float min, float max)
-    {
-        return min + ((max - min) * (float)_random.NextDouble());
+        ParticleSpawnSettings spawn = new(_settings.SpawnBoxHalfExtents, _settings.BaseVelocity, _settings.VelocityJitter,
+            _settings.Acceleration, _settings.MinLifetime, _settings.MaxLifetime, _settings.MinSize, _settings.MaxSize,
+            _settings.MinRotationSpeedRadians, _settings.MaxRotationSpeedRadians);
+        _particles[index].Respawn(spawn, Position, _random, randomizeAge);
     }
 
     private static Texture2D CreateTexture(GL gl, ParticleSystemSettings settings)
@@ -1124,17 +1081,6 @@ public sealed unsafe class ParticleSystemComponent : DrawableGameComponent
     private static bool IsRuntimeTextureReference(string? texturePath)
     {
         return texturePath?.Trim().StartsWith("rt:", StringComparison.OrdinalIgnoreCase) == true;
-    }
-
-    private struct ParticleState
-    {
-        public Vector3 Position;
-        public Vector3 Velocity;
-        public float Age;
-        public float Lifetime;
-        public float Size;
-        public float Rotation;
-        public float RotationSpeed;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 24)]

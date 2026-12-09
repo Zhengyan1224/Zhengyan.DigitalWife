@@ -10,8 +10,15 @@ using Zhengyan.DigitalWife.GamePlayer.Web.Runtime;
 using Zhengyan.DigitalWife.GameProjects;
 using Zhengyan.DigitalWife.Mmd;
 
+if (args.Contains("--particle-parity"))
+{
+    ParticleParityTests.Run();
+    return 0;
+}
+
 if (args.Contains("--parity"))
 {
+    ParticleParityTests.Run();
     WebParityTests.Run();
     return 0;
 }

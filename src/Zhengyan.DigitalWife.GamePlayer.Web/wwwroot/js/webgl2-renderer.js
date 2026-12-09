@@ -1,5 +1,5 @@
 const effectUrl = name => { const url = new URL(name, import.meta.url); url.search = new URL(import.meta.url).search; return url.href; };
-const [{ waterVertexUniforms, waterFragmentUniforms, createSceneEffects }, { createUnderwaterPresenter }] = await Promise.all([
+const [{ waterVertexUniforms, waterFragmentUniforms, waterRippleCapacity, createSceneEffects }, { createUnderwaterPresenter }] = await Promise.all([
     import(effectUrl("./web-scene-effects.js")), import(effectUrl("./web-underwater.js"))
 ]);
 
@@ -389,11 +389,9 @@ function createParticleProgram(gl) {
     return program;
 }
 
-function createProgram(gl, rippleCapacity = 48) {
+function createProgram(gl) {
     const vertex = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE, "WebGL2 PMX vertex shader");
-    const fragmentSource = FRAGMENT_SHADER_SOURCE.replaceAll('u_rippleCenters[48]',`u_rippleCenters[${rippleCapacity}]`)
-        .replaceAll('u_rippleSizes[48]',`u_rippleSizes[${rippleCapacity}]`).replace('for(int i=0;i<48;i++)',`for(int i=0;i<${rippleCapacity};i++)`);
-    const fragment = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource, "WebGL2 PMX fragment shader");
+    const fragment = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE, "WebGL2 PMX fragment shader");
     const program = gl.createProgram();
     if (!program) throw new Error("WebGL2 could not allocate the PMX program.");
     gl.attachShader(program, vertex);
@@ -1100,9 +1098,16 @@ export function createWebGl2Renderer(canvas, reportError) {
     let actualSceneSamples = sceneSamples;
     const reflectionColorSamples = Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES) || []);
     const reflectionDepthSamples = Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, gl.SAMPLES) || []);
-    const uniformBudget = Number(gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS)) || 1024;
-    const rippleCapacity = uniformBudget < 256 ? 8 : uniformBudget < 384 ? 16 : 48;
-    const program = createProgram(gl, rippleCapacity);
+    const program = createProgram(gl);
+    const rippleBuffer = gl.createBuffer();
+    if (!rippleBuffer) throw new Error("WebGL2 could not allocate the water ripple buffer.");
+    const rippleData = new Float32Array(waterRippleCapacity * 8);
+    const rippleBinding = 0;
+    gl.uniformBlockBinding(program, gl.getUniformBlockIndex(program, "WaterRipples"), rippleBinding);
+    gl.bindBuffer(gl.UNIFORM_BUFFER, rippleBuffer);
+    gl.bufferData(gl.UNIFORM_BUFFER, rippleData, gl.DYNAMIC_DRAW);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, rippleBinding, rippleBuffer);
+    gl.bindBuffer(gl.UNIFORM_BUFFER, null);
     const shadowProgram = createShadowProgram(gl);
     const particleProgram = createParticleProgram(gl);
     const defaultTexture = createDefaultTexture(gl);
@@ -1176,7 +1181,7 @@ export function createWebGl2Renderer(canvas, reportError) {
         "pointShadowBase", "spotShadowTile", "texturedPlane", "reflectionTexture", "reflectionViewProjection",
         "reflectionStrength", "waterSurface", "shadowFilterParameters", "clipEnabled", "clipPlane",
         "waterWaves", "waterSpeeds", "waterSteepness", "waterWaveCount", "waterElapsed", "waterNormalA", "waterNormalB", "waterSky", "waterHasNormals", "waterHasSky",
-        "waterTime", "waterLerp", "waterTiling", "waterDeepColor", "waterReflectionTint", "waterSkyStrength", "waterMirror", "rippleCount", "rippleCenters", "rippleSizes", "rippleParameters", "textureMultiply", "textureAdd",
+        "waterTime", "waterLerp", "waterTiling", "waterDeepColor", "waterReflectionTint", "waterSkyStrength", "waterMirror", "rippleCount", "rippleParameters", "textureMultiply", "textureAdd",
         "view", "toonTexture", "sphereTexture", "hasToon", "sphereMode", "toonMultiply", "toonAdd", "sphereMultiply", "sphereAdd"]) locations[name] = gl.getUniformLocation(program, `u_${name}`);
     const shadowLocations = {
         ...skinningLocations(gl, shadowProgram),
@@ -1294,9 +1299,20 @@ export function createWebGl2Renderer(canvas, reportError) {
         gl.uniform3fv(locations.waterDeepColor,toNumericVector(s.deepColor,3,[.02,.1,.22]));
         gl.uniform3fv(locations.waterReflectionTint,toNumericVector(s.reflectionTint,3,[.56,.7,.9]));
         gl.uniform1f(locations.waterSkyStrength,s.skyReflectionStrength);gl.uniform1i(locations.waterMirror,s.mirrorReflectionEnabled?1:0);
-        const ripples=water.ripples.slice(-rippleCapacity), centers=new Float32Array(rippleCapacity*4), sizes=new Float32Array(rippleCapacity*2);
-        ripples.forEach((r,i)=>{centers.set([...r.center,r.age],i*4);sizes.set([r.radius,r.strength],i*2);});
-        gl.uniform1i(locations.rippleCount,ripples.length);gl.uniform4fv(locations.rippleCenters,centers);gl.uniform2fv(locations.rippleSizes,sizes);
+        const rippleCount = Math.min(water.ripples.length, waterRippleCapacity);
+        const sizesOffset = waterRippleCapacity * 4;
+        for (let i = 0; i < rippleCount; i++) {
+            const ripple = water.ripples[i];
+            const offset = i * 4;
+            rippleData.set(ripple.center, offset);
+            rippleData[offset + 3] = ripple.age;
+            rippleData[offset + sizesOffset] = ripple.radius;
+            rippleData[offset + sizesOffset + 1] = ripple.strength;
+        }
+        gl.bindBuffer(gl.UNIFORM_BUFFER, rippleBuffer);
+        gl.bufferSubData(gl.UNIFORM_BUFFER, 0, rippleData);
+        gl.bindBuffer(gl.UNIFORM_BUFFER, null);
+        gl.uniform1i(locations.rippleCount, rippleCount);
         gl.uniform4fv(locations.rippleParameters,[Math.max(.05,s.rippleLifetimeSeconds),s.rippleWaveSpeed,s.rippleFrequency,s.rippleNormalStrength]);
         gl.activeTexture(gl.TEXTURE0);
     };
@@ -1676,7 +1692,7 @@ export function createWebGl2Renderer(canvas, reportError) {
     return {
         info,
         registerCustomShader,
-        getDiagnostics() { return { width, height,rippleCapacity,canvasSize:frameState.canvasSize,time:frameState.time,cameras: frameState.cameras?.map(c=>({id:c.id,viewport:c.viewport})),
+        getDiagnostics() { return { width, height,rippleCapacity:waterRippleCapacity,canvasSize:frameState.canvasSize,time:frameState.time,cameras: frameState.cameras?.map(c=>({id:c.id,viewport:c.viewport})),
             renderTextures:frameState.renderTextures?.map(r=>({id:r.id,viewport:r.camera.viewport})),meshCount:meshes.size }; },
         async loadSceneTextures(uris) { await Promise.all(toEntryArray(uris).map(ensureTexture)); },
         setSprites(sprites) { backgroundSprites=toEntryArray(sprites); for(const s of backgroundSprites)ensureTexture(s.uri); },
@@ -1848,6 +1864,7 @@ export function createWebGl2Renderer(canvas, reportError) {
             gl.deleteSampler(toonSampler);
             gl.deleteProgram(shadowProgram);
             gl.deleteBuffer(particleBuffer);
+            gl.deleteBuffer(rippleBuffer);
             gl.deleteProgram(particleProgram);
             gl.deleteProgram(program);
         }

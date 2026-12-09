@@ -61,7 +61,7 @@ export function createFakeGl({ sceneSamples = 1, colorSamples = [4, 2], depthSam
     let framebuffer, readFramebuffer, drawFramebuffer, renderbuffer;
     const state = { uploads: [], textureUpdates: [], draws: [], shadowDraws: [], deletedTextures: [], bufferUpdates: [], buffers: [], samplerParameters: [], textureParameters: [] };
     const resource = type => ({ type, id: ++nextId });
-    Object.assign(state, { multisampleStorage: [], blits: [], deletedFramebuffers: [], deletedRenderbuffers: [], viewports: [], uniforms: {} });
+    Object.assign(state, { multisampleStorage: [], blits: [], deletedFramebuffers: [], deletedRenderbuffers: [], viewports: [], uniforms: {}, uniformBufferUpdates: [] });
     const methods = {
         createShader: () => resource('shader'),
         createProgram: () => resource('program'),
@@ -122,8 +122,13 @@ export function createFakeGl({ sceneSamples = 1, colorSamples = [4, 2], depthSam
             if (!texture?.source) throw new Error('Mipmap generation has no uploaded texture.');
         },
         deleteTexture: texture => { state.deletedTextures.push(texture); },
-        bufferData: (target, data) => { state.buffers.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()); },
-        bufferSubData: (target, offset, data) => { state.bufferUpdates.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()); },
+        bufferData: (target, data) => {
+            if (target !== gl.UNIFORM_BUFFER) state.buffers.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice());
+        },
+        bufferSubData: (target, offset, data) => {
+            if (target === gl.UNIFORM_BUFFER) state.uniformBufferUpdates.push(Array.from(data));
+            else state.bufferUpdates.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice());
+        },
         drawElements: () => {
             if (uniforms.has(`${currentProgram.id}:u_edgePass`)) {
                 state.draws.push({ hasTexture: uniforms.get(`${currentProgram.id}:u_hasTexture`) || 0, texture: bindings.get(gl.TEXTURE0), edgePass: uniforms.get(`${currentProgram.id}:u_edgePass`), ambient: uniforms.get(`${currentProgram.id}:u_materialAmbient`), shadowStrength: uniforms.get(`${currentProgram.id}:u_shadowStrength`), receiveShadow: uniforms.get(`${currentProgram.id}:u_receiveShadow`), gpuSkinning: uniforms.get(`${currentProgram.id}:u_gpuSkinning`), boneCount: uniforms.get(`${currentProgram.id}:u_boneCount`), texturedPlane: uniforms.get(`${currentProgram.id}:u_texturedPlane`), reflectionStrength: uniforms.get(`${currentProgram.id}:u_reflectionStrength`), clipEnabled: uniforms.get(`${currentProgram.id}:u_clipEnabled`), cullEnabled, cullMode, blendEnabled });

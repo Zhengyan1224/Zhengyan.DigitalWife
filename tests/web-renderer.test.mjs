@@ -7,6 +7,27 @@ import { colorBlock, createFakeGl, deferred, makeDds, settle, triangle } from '.
 const pixels = data => Array.from(data);
 const bufferOf = bytes => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 
+test('water uploads all 48 PC ripple slots, including their ages, within the WebGL2 uniform block', async () => {
+    const { canvas, state } = createFakeGl();
+    const renderer = createWebGl2Renderer(canvas);
+    await renderer.uploadMeshes([{ id: 'water', mesh: triangle([null]) }]);
+    const ripples = Array.from({ length: 48 }, (_, i) => ({
+        center: [i, 1, -i], age: i / 8, radius: 1, strength: 0.5
+    }));
+    renderer.setFrameState({
+        meshes: [{ id: 'water', waterSurface: true }],
+        waters: [{ id: 'water', time: 8, settings: { rippleLifetimeSeconds: 10 }, ripples }]
+    });
+    renderer.render();
+    assert.equal(renderer.getDiagnostics().rippleCapacity, 48);
+    const packed = state.uniformBufferUpdates.at(-1);
+    for (const [i, ripple] of ripples.entries()) {
+        assert.deepEqual(packed.slice(i * 4, i * 4 + 4), [...ripple.center, ripple.age]);
+        assert.deepEqual(packed.slice(192 + i * 4, 192 + i * 4 + 4), [ripple.radius, ripple.strength, 0, 0]);
+    }
+    renderer.dispose();
+});
+
 test('dynamic scene MSAA preserves direct rendering, clamps reflections and reports only changes', async () => {
     const { canvas, state } = createFakeGl({sceneSamples:4});
     const renderer=createWebGl2Renderer(canvas);

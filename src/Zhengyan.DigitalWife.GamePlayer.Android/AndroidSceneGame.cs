@@ -272,18 +272,33 @@ internal sealed class AndroidSceneGame : Game, IRuntimeTextureProvider
 
             foreach ((string particleId, ParticleSystemComponent particles) in _particles)
             {
+                RuntimeEntity? particleEntity = _scene.GetEntity(particleId);
+                if (particleEntity is null || !particleEntity.EnableWaterInteraction)
+                    continue;
+
+                WaterSurfaceSettings settings = waterEntity.Definition.Water;
                 foreach (ParticleCollisionSample sample in particles.GetCollisionSamples())
                 {
-                    if (!ParticleWaterRipplePolicy.IsRippleContact(sample, waterEntity.Position, waterEntity.Definition.Water.Size, radius))
+                    Vector3 local = sample.Position - waterEntity.Position;
+                    if (MathF.Abs(local.X) > halfSize || MathF.Abs(local.Z) > halfSize
+                        || !water.TryGetSurfaceHeight(sample.Position, out float surfaceY))
                         continue;
-                    string key = ParticleWaterRipplePolicy.BuildKey(waterEntity.Id, particleId, sample.Index);
-                    double minInterval = Math.Max(0.0f, waterEntity.Definition.Water.ParticleRippleMinIntervalSeconds);
-                    if (!_waterRippleTimes.TryGetValue(key, out double last) || now - last >= minInterval)
+
+                    if (ParticleWaterRipplePolicy.IsRippleContact(sample, waterEntity.Position, settings.Size, settings.InteractionRadius))
                     {
-                        _waterRippleTimes[key] = now;
-                        water.AddParticleRipple(sample.Position, radius, strength,
-                            waterEntity.Definition.Water.ParticleRippleMergeDistance);
+                        string key = ParticleWaterRipplePolicy.BuildKey(waterEntity.Id, particleId, sample.Index);
+                        double minInterval = Math.Max(0.0f, settings.ParticleRippleMinIntervalSeconds);
+                        if (!_waterRippleTimes.TryGetValue(key, out double last) || now - last >= minInterval)
+                        {
+                            _waterRippleTimes[key] = now;
+                            water.AddParticleRipple(new Vector3(sample.Position.X, surfaceY, sample.Position.Z),
+                                settings.InteractionRadius, settings.InteractionStrength, settings.ParticleRippleMergeDistance);
+                        }
                     }
+
+                    if (particleEntity.KillOnWaterContact
+                        && ParticleWaterRipplePolicy.IsSurfaceContact(sample, surfaceY, settings.InteractionRadius))
+                        particles.KillParticle(sample.Index);
                 }
             }
         }

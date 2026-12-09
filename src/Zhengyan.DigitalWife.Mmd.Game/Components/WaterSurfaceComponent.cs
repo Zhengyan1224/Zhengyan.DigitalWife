@@ -6,7 +6,7 @@ namespace Zhengyan.DigitalWife.Mmd.Game.Components;
 
 public sealed unsafe class WaterSurfaceComponent : DrawableGameComponent
 {
-    private const int MaxRipples = 48;
+    private const int MaxRipples = WaterRippleState.Capacity;
     private const int MaxGerstnerWaves = 4;
     private const int DefaultMeshResolution = 96;
     private static readonly string[] DefaultNormalMapFileNames =
@@ -75,7 +75,7 @@ public sealed unsafe class WaterSurfaceComponent : DrawableGameComponent
     private uint _planarReflectionTextureId;
     private RuntimeTextureHandle? _planarReflectionTextureHandle;
     private Matrix4x4 _planarReflectionViewProjection = Matrix4x4.Identity;
-    private readonly RippleState[] _ripples = new RippleState[MaxRipples];
+    private readonly WaterRippleState[] _ripples = new WaterRippleState[MaxRipples];
 
     public WaterSurfaceComponent(
         OrbitCamera camera,
@@ -225,81 +225,7 @@ public sealed unsafe class WaterSurfaceComponent : DrawableGameComponent
         => AddRippleCore(worldPosition, radius, strength, mergeDistance, isParticle: true);
 
     private void AddRippleCore(Vector3 worldPosition, float radius, float strength, float mergeDistance, bool isParticle)
-    {
-        float effectiveMergeDistance = mergeDistance < 0.0f
-            ? MathF.Max(radius * 1.25f, 0.45f)
-            : mergeDistance;
-
-        if (effectiveMergeDistance > 0.0001f)
-        {
-            int nearestIndex = -1;
-            float nearestDistanceSquared = float.MaxValue;
-            for (int i = 0; i < _ripples.Length; i++)
-            {
-                if (!_ripples[i].Active || _ripples[i].IsParticle != isParticle)
-                {
-                    continue;
-                }
-
-                float distanceSquared = Vector3.DistanceSquared(_ripples[i].Center, worldPosition);
-                if (distanceSquared <= effectiveMergeDistance * effectiveMergeDistance && distanceSquared < nearestDistanceSquared)
-                {
-                    nearestDistanceSquared = distanceSquared;
-                    nearestIndex = i;
-                }
-            }
-
-            if (nearestIndex >= 0)
-            {
-                ref RippleState ripple = ref _ripples[nearestIndex];
-                ripple.Center = Vector3.Lerp(ripple.Center, worldPosition, 0.5f);
-                ripple.Age = 0.0f;
-                ripple.Radius = MathF.Max(ripple.Radius, MathF.Max(0.001f, radius));
-                ripple.Strength = Math.Clamp(MathF.Max(ripple.Strength * 0.8f, strength), 0.0f, 4.0f);
-                return;
-            }
-        }
-
-        int targetIndex = -1;
-        float oldestAge = float.MinValue;
-        bool hasParticleCandidate = false;
-        for (int i = 0; i < _ripples.Length; i++)
-        {
-            if (!_ripples[i].Active)
-            {
-                targetIndex = i;
-                oldestAge = float.MaxValue;
-                break;
-            }
-
-            // Rain may replace older rain, but never a character/script ripple.
-            // New character ripples prefer replacing rain when the fixed-size pool is full.
-            if (isParticle && !_ripples[i].IsParticle) continue;
-            if (!isParticle && _ripples[i].IsParticle && !hasParticleCandidate)
-            {
-                hasParticleCandidate = true;
-                targetIndex = -1;
-                oldestAge = float.MinValue;
-            }
-            if (hasParticleCandidate && !_ripples[i].IsParticle) continue;
-            if (_ripples[i].Age > oldestAge)
-            {
-                oldestAge = _ripples[i].Age;
-                targetIndex = i;
-            }
-        }
-
-        if (targetIndex < 0) return;
-        _ripples[targetIndex] = new RippleState
-        {
-            Active = true,
-            IsParticle = isParticle,
-            Center = worldPosition,
-            Age = 0.0f,
-            Radius = MathF.Max(0.001f, radius),
-            Strength = Math.Clamp(strength, 0.0f, 4.0f)
-        };
-    }
+        => WaterRippleState.Add(_ripples, worldPosition, radius, strength, mergeDistance, isParticle);
 
     public bool TryGetSurfaceHeight(Vector3 worldPosition, out float surfaceHeight)
     {
@@ -432,21 +358,9 @@ public sealed unsafe class WaterSurfaceComponent : DrawableGameComponent
 
     public override void Update(GameTime gameTime)
     {
-        _elapsedSeconds += (float)gameTime.ElapsedSeconds;
         float deltaSeconds = (float)gameTime.ElapsedSeconds;
-        for (int i = 0; i < _ripples.Length; i++)
-        {
-            if (!_ripples[i].Active)
-            {
-                continue;
-            }
-
-            _ripples[i].Age += deltaSeconds;
-            if (_ripples[i].Age > Math.Max(0.05f, RippleLifetimeSeconds) || _ripples[i].Strength <= 0.001f)
-            {
-                _ripples[i].Active = false;
-            }
-        }
+        _elapsedSeconds += deltaSeconds;
+        WaterRippleState.Advance(_ripples, deltaSeconds, RippleLifetimeSeconds);
     }
 
     public override void Draw(GameTime gameTime)
@@ -472,7 +386,7 @@ public sealed unsafe class WaterSurfaceComponent : DrawableGameComponent
             Span<Vector4> rippleData = stackalloc Vector4[MaxRipples * 2 + 1];
             for (int i = 0; i < MaxRipples; i++)
             {
-                RippleState ripple = _ripples[i];
+                WaterRippleState ripple = _ripples[i];
                 rippleData[i * 2] = new Vector4(
                     ripple.Center.X, ripple.Center.Z, ripple.Active ? ripple.Age : 999.0f, ripple.Radius);
                 rippleData[i * 2 + 1] = new Vector4(ripple.Active ? ripple.Strength : 0.0f, 0, 0, 0);
@@ -867,7 +781,7 @@ public sealed unsafe class WaterSurfaceComponent : DrawableGameComponent
 
         for (int i = 0; i < MaxRipples; i++)
         {
-            RippleState ripple = _ripples[i];
+            WaterRippleState ripple = _ripples[i];
             centers[i * 3 + 0] = ripple.Center.X;
             centers[i * 3 + 1] = ripple.Center.Y;
             centers[i * 3 + 2] = ripple.Center.Z;
@@ -886,16 +800,6 @@ public sealed unsafe class WaterSurfaceComponent : DrawableGameComponent
             gl.Uniform1(_uniformRippleRadii, MaxRipples, radiiPtr);
             gl.Uniform1(_uniformRippleStrengths, MaxRipples, strengthsPtr);
         }
-    }
-
-    private struct RippleState
-    {
-        public bool Active;
-        public bool IsParticle;
-        public Vector3 Center;
-        public float Age;
-        public float Radius;
-        public float Strength;
     }
 
     private static string? TryResolveBundledResourcePath(params string[] segments)

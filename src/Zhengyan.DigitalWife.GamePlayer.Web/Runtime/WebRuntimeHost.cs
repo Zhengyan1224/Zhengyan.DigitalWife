@@ -294,7 +294,7 @@ public sealed class WebRuntimeHost(
                 changedIds.Add(asset.Entity.Id);
         }
         changedIds.UnionWith(WebPmxRelations.Apply(_loadedProject.RuntimeScene, _loadedProject.PmxAssets));
-        _loadedProject.Simulation.Update(_loadedProject.RuntimeScene, (float)deltaSeconds);
+        _loadedProject.Simulation.Update(_loadedProject.RuntimeScene, (float)frameIntervalSeconds);
         var changedMeshes = assets.Where(a => changedIds.Contains(a.Entity.Id))
             .Select(a => new WebPmxMeshUpdateInstance(a.Entity.Id, a.Mesh.CreateUpdate())).ToArray();
         if (changedMeshes.Length > 0)
